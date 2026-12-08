@@ -488,22 +488,48 @@ def tx():
 
 ETFS = ["0050", "0056", "00878", "00919", "00981A"]
 
+def quote_time(q):
+    """Clock of the price we publish. Between prints z is '-' and the trade lives in trade.z."""
+    z = q.get("z")
+    if z in (None, "-", ""):
+        tr = q.get("trade") or {}
+        if isinstance(tr, str):
+            try:
+                tr = json.loads(tr)
+            except ValueError:
+                tr = {}
+        if isinstance(tr, dict) and tr.get("t"):
+            return tr.get("t")
+    return q.get("t")
+
+
 def etf():
-    """TWSE MIS quotes for ETF zone -> data/etf.json (Yahoo fallback per symbol)."""
+    """TWSE MIS quotes for ETF zone. Only the session day's print.
+
+    Before the first trade MIS still answers with yesterday's 13:30 close
+    (d=previous session, t=13:30:01, z=that close). Publishing that makes the
+    card look live while the price is yesterday. Yahoo's daily bar is the same
+    close, so it is not a substitute during the session.
+    """
+    day = session_day()
     out = {}
     try:
         ch = "|".join("tse_%s.tw" % c for c in ETFS)
         d = get("https://mis.twse.com.tw/stock/api/getStockInfo.jsp?ex_ch=%s&json=1&delay=0" % ch)
         for q in d.get("msgArray", []):
+            if str(q.get("d") or "") != day:
+                print("etf stale", q.get("c"), q.get("d"), q.get("t"), file=sys.stderr)
+                continue
             y = float(q["y"])  # 開盤競價基準 / 參考價, not a guessed ex-div close
             last = mis_price(q)
             if last is None:  # no trade yet: first bid
                 b = (q.get("b") or "-").split("_")[0]
                 last = float(b) if b not in ("-", "") else None
+            if last is None:
+                continue
             out[q["c"]] = {"name": q["n"], "last": last, "prev": y,
-                           "chg": round(last - y, 2) if last else None,
-                           "pct": round((last - y) / y * 100, 2) if last else None,
-                           "date": q.get("d"), "time": q.get("t"), "src": "twse-mis"}
+                           "chg": round(last - y, 2), "pct": round((last - y) / y * 100, 2) if y else None,
+                           "date": day, "time": quote_time(q), "src": "twse-mis"}
     except Exception as e:
         print("etf mis FAILED", e, file=sys.stderr)
     for c in ETFS:
@@ -512,14 +538,19 @@ def etf():
         try:
             r = get("https://query1.finance.yahoo.com/v8/finance/chart/%s.TW?range=1d&interval=1d" % c)["chart"]["result"][0]["meta"]
             last, y = r["regularMarketPrice"], r["chartPreviousClose"]
+            qday = datetime.datetime.fromtimestamp(r["regularMarketTime"], TZ).strftime("%Y%m%d")
+            if qday != day:
+                print("etf yahoo stale", c, qday, file=sys.stderr)
+                continue
             out[c] = {"name": out.get(c, {}).get("name", c), "last": last, "prev": y,
-                      "chg": round(last - y, 2), "pct": round((last - y) / y * 100, 2),
-                      "date": datetime.datetime.fromtimestamp(r["regularMarketTime"], TZ).strftime("%Y%m%d"),
-                      "time": datetime.datetime.fromtimestamp(r["regularMarketTime"], TZ).strftime("%H:%M:%S"), "src": "yahoo"}
+                      "chg": round(last - y, 2), "pct": round((last - y) / y * 100, 2) if y else None,
+                      "date": qday,
+                      "time": datetime.datetime.fromtimestamp(r["regularMarketTime"], TZ).strftime("%H:%M:%S"),
+                      "src": "yahoo"}
         except Exception as e:
             print("etf yahoo", c, "FAILED", e, file=sys.stderr)
     if not out:
-        raise RuntimeError("no etf quotes")
+        raise RuntimeError("no etf quotes for %s" % day)
     return {"codes": ETFS, "quotes": out}
 
 US_SYMS = (("DJI", "^DJI", "道瓊"), ("GSPC", "^GSPC", "標普"), ("IXIC", "^IXIC", "那指"), ("SOX", "^SOX", "費半"), ("VIX", "^VIX", "VIX"))
@@ -611,9 +642,20 @@ if __name__ == "__main__":
     try:
         data = etf(); data["updated"] = now
         json.dump(data, open(os.path.join(OUT, "etf.json"), "w"), ensure_ascii=False, separators=(",", ":"))
-        print("etf", len(data["quotes"]))
+        print("etf", len(data["quotes"]), data["quotes"].get("0050", {}).get("date"), data["quotes"].get("0050", {}).get("last"))
     except Exception as e:
         print("etf FAILED", e, file=sys.stderr)
+        # Don't keep republishing yesterday's close under a fresh updated stamp.
+        path = os.path.join(OUT, "etf.json")
+        if os.path.exists(path):
+            try:
+                old = json.load(open(path, encoding="utf-8"))
+                dates = {str((q or {}).get("date") or "") for q in (old.get("quotes") or {}).values()}
+                if session_day() not in dates:
+                    os.remove(path)
+                    print("dropped stale etf.json", dates, file=sys.stderr)
+            except Exception:
+                pass
     hm = datetime.datetime.now(TZ).strftime("%H%M")
     if os.environ.get("STOCKS") == "1" or ("0900" <= hm <= "1345" and os.environ.get("STOCKS") != "0"):
         stocks(now)

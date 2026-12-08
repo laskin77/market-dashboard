@@ -35,7 +35,7 @@ permissions:
 # what publishes the cash close; maybe_close dispatches that workflow itself.
 concurrency:
   group: live
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   fetch:
     runs-on: ubuntu-latest
