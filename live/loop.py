@@ -233,10 +233,24 @@ def run_loop():
             time.sleep(remain)
     print("loop exit", flush=True)
 
+def dispatch_close_after_cash():
+    """The cash loop stops at 13:50, before the close files exist.
+
+    GitHub dropped the whole 14:00–19:45 close schedule on 2026-12-09, and
+    the night loop that would have rebuilt the report never started. Hand
+    the evening to close.yml, which keeps retrying until 21:05.
+    """
+    t = now()
+    hm = t.hour * 60 + t.minute
+    if t.weekday() <= 4 and (13 * 60 + 30) <= hm <= 21 * 60:
+        print("cash session over; dispatching close watch", flush=True)
+        dispatch_close()
+
 def main():
     if not enter_session():
         return 0
     run_loop()
+    dispatch_close_after_cash()
     # The night loop exits at 05:05, hours before the cash open, and the morning
     # crons are often late or dropped. Hand the day session to a fresh runner
     # instead of exiting. Night-to-US handoff is unchanged: this only fires when

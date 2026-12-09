@@ -34,20 +34,33 @@ jobs:
               "User-Agent": "market-dashboard-live-kick",
               "X-GitHub-Api-Version": "2022-11-28",
           }
-          url = "https://api.github.com/repos/%s/actions/workflows/live.yml/runs?per_page=15" % repo
-          req = urllib.request.Request(url, headers=headers)
-          with urllib.request.urlopen(req, timeout=30) as resp:
-              runs = json.loads(resp.read().decode())["workflow_runs"]
-          active = [r for r in runs if r.get("status") in ("queued", "in_progress", "pending", "waiting", "requested")]
-          print("active", [(r["id"], r["status"], r["created_at"]) for r in active])
-          if active:
-              print("live-intraday already active")
-              raise SystemExit(0)
-          body = json.dumps({"ref": "main"}).encode()
-          post = urllib.request.Request(
-              "https://api.github.com/repos/%s/actions/workflows/live.yml/dispatches" % repo,
-              data=body, method="POST", headers={**headers, "Content-Type": "application/json"},
-          )
-          with urllib.request.urlopen(post, timeout=30) as resp:
-              print("dispatched", resp.status)
+          def active_runs(workflow):
+              url = "https://api.github.com/repos/%s/actions/workflows/%s/runs?per_page=15" % (repo, workflow)
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  runs = json.loads(resp.read().decode())["workflow_runs"]
+              return [r for r in runs if r.get("status") in ("queued", "in_progress", "pending", "waiting", "requested")]
+
+          def dispatch(workflow):
+              body = json.dumps({"ref": "main"}).encode()
+              post = urllib.request.Request(
+                  "https://api.github.com/repos/%s/actions/workflows/%s/dispatches" % (repo, workflow),
+                  data=body, method="POST", headers={**headers, "Content-Type": "application/json"},
+              )
+              with urllib.request.urlopen(post, timeout=30) as resp:
+                  print("dispatched", workflow, resp.status)
+
+          live = active_runs("live.yml")
+          print("live active", [(r["id"], r["status"], r["created_at"]) for r in live])
+          if not live:
+              dispatch("live.yml")
+          # 14:30–21:05 Taipei = 06:30–13:05 UTC. The cash loop has already
+          # exited, and the close cron is often never created.
+          import datetime
+          utc = datetime.datetime.now(datetime.timezone.utc)
+          if utc.weekday() <= 4 and (6 * 60 + 30) <= (utc.hour * 60 + utc.minute) <= (13 * 60 + 5):
+              close = active_runs("close.yml")
+              print("close active", [(r["id"], r["status"], r["created_at"]) for r in close])
+              if not close:
+                  dispatch("close.yml")
           PY

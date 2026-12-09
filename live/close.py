@@ -850,8 +850,9 @@ def write_outputs(report, day):
     save_json(os.path.join(data, "etf.json"), etf_doc)
     div_path = os.path.join(data, "etf_div.json")
     div = load_json(div_path) or {"items": {}}
-    div, _ = roll_div(div, day)
-    save_json(div_path, div)
+    div, div_changed = roll_div(div, day)
+    if div_changed:
+        save_json(div_path, div)
     report["div"] = div.get("items") or {}
     save_json(os.path.join(data, "close.json"), report)
     if out:
@@ -960,7 +961,7 @@ def copy_out(cur):
         save_json(os.path.join(out, "close.json"), cur)
 
 
-def main():
+def run_once():
     day = os.environ.get("CLOSE_DATE") or ymd()
     pinned = bool(os.environ.get("CLOSE_DATE"))
     sessions = {"days": [], "rows": {}}
@@ -1018,6 +1019,30 @@ def main():
             return 3
         return 0
     return 2
+
+
+def main():
+    """One pass, or poll through the evening when CLOSE_WATCH=1.
+
+    The day loop ends at 13:50, before T86 is published, and GitHub often
+    never creates the 14:00–19:45 cron. A single dispatched run therefore
+    keeps retrying until today's file is complete or 21:05 Taipei.
+    """
+    if os.environ.get("CLOSE_WATCH") != "1":
+        return run_once()
+    while True:
+        t = taipei_today()
+        hm = t.hour * 60 + t.minute
+        rc = run_once()
+        cur = load_json(os.path.join(ROOT, "data", "close.json")) or {}
+        if rc == 0 and cur.get("date") == ymd() and inst_complete(cur.get("inst")):
+            print("close watch done", cur.get("date"), flush=True)
+            return 0
+        if hm >= 21 * 60 + 5:
+            print("close watch ended", rc, flush=True)
+            return rc
+        print("close watch retry", rc, t.isoformat(timespec="seconds"), flush=True)
+        time.sleep(600)
 
 
 if __name__ == "__main__":
