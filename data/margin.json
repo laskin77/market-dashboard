@@ -1,11 +1,11 @@
 {
- "target_date": "2026-12-09",
- "date": "2026-12-09",
- "ratio_tse": 144.3,
+ "target_date": "2026-12-10",
+ "date": "2026-12-10",
+ "ratio_tse": 147.16,
  "source": "CMoney（published）",
  "method": "CMoney 公布之大盤融資維持率（上市；上櫃另列）",
- "margin_balance_yi": 4292.0,
- "margin_change_yi": 1.1,
+ "margin_balance_yi": 4334.0,
+ "margin_change_yi": 42.0,
  "history": [
   [
    "2026-10-12",
@@ -170,6 +170,10 @@
   [
    "2026-12-09",
    144.3
+  ],
+  [
+   "2026-12-10",
+   147.16
   ]
  ],
  "history_otc": [
@@ -284,24 +288,28 @@
   [
    "2026-12-09",
    140.0
+  ],
+  [
+   "2026-12-10",
+   143.36
   ]
  ],
- "generated_at": "2026-12-09T22:31:03+08:00",
- "ratio_otc": 140.0,
+ "generated_at": "2026-12-10T22:27:16+08:00",
+ "ratio_otc": 143.36,
  "cmoney_raw": {
   "tse": {
-   "change": 1.1,
-   "balance": 4292.0,
-   "usage": 4.42,
-   "ratio": 144.3038,
-   "overall": 147.4326
+   "change": 42.0,
+   "balance": 4334.0,
+   "usage": 4.43,
+   "ratio": 147.1602,
+   "overall": 150.3524
   },
   "otc": {
-   "change": 12.9,
-   "balance": 1335.7,
-   "usage": 9.89,
-   "ratio": 140.0017,
-   "overall": 143.7719
+   "change": 7.1,
+   "balance": 1342.8,
+   "usage": 9.91,
+   "ratio": 143.3595,
+   "overall": 147.2793
   }
  }
 }
