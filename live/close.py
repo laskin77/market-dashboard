@@ -526,7 +526,16 @@ def apply_twt48(div, today):
                 notes.append("%s 現金股利仍待公告" % code)
             continue
         amt, ex = hit
-        same = nxt.get("status") == "ann" and nxt.get("amt") == amt and (not ex or nxt.get("ex") == ex)
+        label = str(nxt.get("label") or "")
+        # status/amt can already match while an older label still says 預估.
+        # nextNote() treats that word as an estimate and hides the 已公告 tag.
+        stale_label = ("預估" in label) or ("待公告" in label)
+        same = (
+            nxt.get("status") == "ann"
+            and nxt.get("amt") == amt
+            and (not ex or nxt.get("ex") == ex)
+            and not stale_label
+        )
         if not same:
             nxt["status"] = "ann"
             nxt["amt"] = amt
