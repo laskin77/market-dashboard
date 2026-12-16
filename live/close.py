@@ -526,6 +526,18 @@ def apply_twt48(div, today):
                 notes.append("%s 現金股利仍待公告" % code)
             continue
         amt, ex = hit
+        last = item.get("last") or {}
+        # This ex-date already moved to 上次. TWT48U has no pay column and can
+        # still list the row on the ex-date, which would put it back on next
+        # without the pay date the roll just stored.
+        if (
+            ex
+            and last.get("ex") == ex
+            and ex.replace("-", "") <= today
+            and nxt.get("status") != "ann"
+        ):
+            notes.append("%s 已除息（除息 %s），發放日留在上次" % (code, md_short(ex)))
+            continue
         label = str(nxt.get("label") or "")
         # status/amt can already match while an older label still says 預估.
         # nextNote() treats that word as an estimate and hides the 已公告 tag.
@@ -542,6 +554,8 @@ def apply_twt48(div, today):
             if ex:
                 nxt["ex"] = ex
                 nxt["month"] = ex[:7]
+            if not nxt.get("pay") and last.get("ex") == ex and last.get("pay"):
+                nxt["pay"] = last["pay"]
             bits = []
             if nxt.get("ex"):
                 bits.append("除息 " + md_short(nxt["ex"]))
@@ -602,17 +616,25 @@ def refresh_confirmed(report, day):
 
 
 def roll_div(div, today):
-    """After an announced ex-date, that dividend becomes 上次 and the next slot is an estimate."""
+    """After an announced ex-date, that dividend becomes 上次 and the next slot is an estimate.
+
+    A later TWT48U read has the amount and ex-date but no pay date. If that row
+    is rolled again, keep the pay date already known for the same ex-date.
+    """
     items = div.get("items") or {}
     changed = False
     for code, item in items.items():
         nxt = item.get("next") or {}
         ex = nxt.get("ex") or ""
         if nxt.get("status") == "ann" and ex and ex.replace("-", "") <= today:
-            item["last"] = {"ex": nxt.get("ex"), "pay": nxt.get("pay"), "amt": nxt.get("amt")}
+            prev = item.get("last") or {}
+            pay = nxt.get("pay")
+            if not pay and prev.get("ex") == ex:
+                pay = prev.get("pay")
+            item["last"] = {"ex": ex, "pay": pay, "amt": nxt.get("amt")}
             item["next"] = estimate_next(item.get("freq") or "", ex)
             changed = True
-            print("rolled dividend", code, "last", item["last"]["ex"], "next", item["next"].get("label"))
+            print("rolled dividend", code, "last", item["last"]["ex"], "pay", pay, "next", item["next"].get("label"))
     div["updated"] = "%s-%s-%s" % (today[:4], today[4:6], today[6:8])
     return div, changed
 
