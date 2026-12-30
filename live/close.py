@@ -380,14 +380,21 @@ def bfi(day):
             break
     out = {}
     for row in d["data"]:
-        out[row[0]] = fnum(row[net_i])
-    return {
+        out[str(row[0]).strip()] = fnum(row[net_i])
+    totals = {
         "foreign": out.get("外資及陸資(不含外資自營商)"),
         "trust": out.get("投信"),
         "dealer_own": out.get("自營商(自行買賣)"),
         "dealer_hedge": out.get("自營商(避險)"),
         "total": out.get("合計"),
     }
+    parts = [totals[k] for k in ("foreign", "trust", "dealer_own", "dealer_hedge")]
+    if totals["total"] is not None and all(v is not None for v in parts):
+        # 外資自營商 is excluded from 合計. A first print that does not add up
+        # is incomplete; a later BFI82U revision is what the close file must keep.
+        if abs(sum(parts) - totals["total"]) > 1:
+            raise RuntimeError("BFI82U rows do not add up to 合計")
+    return totals
 
 
 def t86_top(day, quotes):
@@ -575,11 +582,50 @@ def apply_twt48(div, today):
     return div, changed
 
 
+def refresh_inst_totals(report, day):
+    """Replace BFI82U 合計 after the first print.
+
+    On 2026-12-30 the 16:14 file stored 投信 +14.92 and 三大法人 -85.44.
+    The later BFI82U revision was +19.60 and -80.76. already_done used to
+    skip every later read, so the first print stayed on the page. Top-five
+    lists stay as they were unless T86 is filled again from scratch.
+    """
+    inst = report.get("inst") or {}
+    if not inst_complete(inst) or str(inst.get("date") or "") != day:
+        return False
+    try:
+        totals = bfi(day)
+    except Exception as e:
+        print("inst refresh failed:", e, file=sys.stderr)
+        return False
+    mapping = (
+        ("foreign_yi", "foreign"),
+        ("trust_yi", "trust"),
+        ("dealer_own_yi", "dealer_own"),
+        ("dealer_hedge_yi", "dealer_hedge"),
+        ("total_yi", "total"),
+    )
+    changed = False
+    for yi_key, src in mapping:
+        nxt = yi(totals.get(src))
+        if nxt is None:
+            print("inst refresh missing", src, file=sys.stderr)
+            return False
+        if inst.get(yi_key) != nxt:
+            print("inst", yi_key, inst.get(yi_key), "->", nxt, flush=True)
+            inst[yi_key] = nxt
+            changed = True
+    if changed:
+        report["inst"] = inst
+    return changed
+
+
 def refresh_confirmed(report, day):
     """Update fields that the exchange revises after the first close file.
 
-    Turnover is the MI_INDEX 總計(1~15). Dividends come from TWT48U. Neither
-    change rewrites 盤勢指數, 強勢, 族群, or 法人.
+    Turnover is the MI_INDEX 總計(1~15). Dividends come from TWT48U.
+    法人合計 comes from BFI82U, which is often revised after the first print.
+    盤勢指數, 強勢, 族群, and the T86 top-five lists stay unchanged.
     """
     changed = False
     div_path = os.path.join(ROOT, "data", "etf_div.json")
@@ -609,6 +655,8 @@ def refresh_confirmed(report, day):
             summary,
             count=1,
         )
+        changed = True
+    if refresh_inst_totals(report, day):
         changed = True
     if changed:
         report["updated"] = taipei_today().isoformat(timespec="seconds")
@@ -1017,7 +1065,14 @@ def run_once():
                     if not push_main(c):
                         return 3
                 return 0
-            # Today never landed and an older session is already complete.
+            # Today never landed. The previous session's BFI82U is often revised
+            # overnight, so refresh that file before reporting today as missing.
+            cur = load_json(os.path.join(ROOT, "data", "close.json"))
+            if cur and cur.get("date") == c and refresh_confirmed(cur, c):
+                write_outputs(cur, c)
+                print("close refreshed", c)
+                if os.environ.get("CLOSE_PUSH") == "1" and not push_main(c):
+                    return 3
             # Non-zero tells the night loop to start the standalone close workflow.
             print("close not ready:", day, file=sys.stderr)
             return 2
@@ -1057,7 +1112,9 @@ def main():
 
     The day loop ends at 13:50, before T86 is published, and GitHub often
     never creates the 14:00–19:45 cron. A single dispatched run therefore
-    keeps retrying until today's file is complete or 21:05 Taipei.
+    keeps retrying until 21:05 Taipei. The first complete BFI82U print is
+    not the end of the watch: later passes re-read 法人合計 in case the
+    exchange revises 投信 or 三大法人.
     """
     if os.environ.get("CLOSE_WATCH") != "1":
         return run_once()
@@ -1066,11 +1123,10 @@ def main():
         hm = t.hour * 60 + t.minute
         rc = run_once()
         cur = load_json(os.path.join(ROOT, "data", "close.json")) or {}
-        if rc == 0 and cur.get("date") == ymd() and inst_complete(cur.get("inst")):
-            print("close watch done", cur.get("date"), flush=True)
-            return 0
         if hm >= 21 * 60 + 5:
-            print("close watch ended", rc, flush=True)
+            print("close watch ended", rc, cur.get("date"), flush=True)
+            if rc == 0 and cur.get("date") == ymd() and inst_complete(cur.get("inst")):
+                return 0
             return rc
         print("close watch retry", rc, t.isoformat(timespec="seconds"), flush=True)
         time.sleep(600)

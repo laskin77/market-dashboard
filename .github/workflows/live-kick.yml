@@ -8,6 +8,8 @@ on:
     # Mon–Fri 00:00–05:50 UTC = 08:00–13:50, the cash session.
     # Mon–Fri 06:40–20:50 UTC = 14:40–04:50, the night session through the next dawn.
     - cron: "*/10 21-23 * * 0"
+    # Mon–Thu 23:20–23:50 UTC = Tue–Fri 07:20–07:50 Taipei, overnight BFI82U check.
+    - cron: "20,30,40,50 23 * * 1-4"
     - cron: "*/10 0-5 * * 1-5"
     - cron: "40,50 6 * * 1-5"
     - cron: "*/10 7-20 * * 1-5"
@@ -56,9 +58,19 @@ jobs:
               dispatch("live.yml")
           # 14:30–21:05 Taipei = 06:30–13:05 UTC. The cash loop has already
           # exited, and the close cron is often never created.
+          # 07:20–08:40 Taipei catches an overnight BFI82U revision: Mon 07:20
+          # is Sun 23:20 UTC, Tue–Fri 07:20 is 23:20 UTC the previous day, and
+          # 08:40 Taipei is 00:40 UTC.
           import datetime
           utc = datetime.datetime.now(datetime.timezone.utc)
-          if utc.weekday() <= 4 and (6 * 60 + 30) <= (utc.hour * 60 + utc.minute) <= (13 * 60 + 5):
+          hm = utc.hour * 60 + utc.minute
+          evening = utc.weekday() <= 4 and (6 * 60 + 30) <= hm <= (13 * 60 + 5)
+          morning = (
+              (utc.weekday() == 6 and hm >= 23 * 60 + 20)  # Mon 07:20–07:50 Taipei
+              or (utc.weekday() <= 3 and hm >= 23 * 60 + 20)  # Tue–Fri 07:20–07:50
+              or (utc.weekday() <= 4 and hm <= 40)  # Mon–Fri 08:00–08:40 Taipei
+          )
+          if evening or morning:
               close = active_runs("close.yml")
               print("close active", [(r["id"], r["status"], r["created_at"]) for r in close])
               if not close:

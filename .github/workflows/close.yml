@@ -6,6 +6,10 @@ on:
     # crons did. One repeating expression is the schedule; the night loop also
     # dispatches this workflow when its own close.py fails. Group is "close".
     - cron: "*/15 6-11 * * 1-5"
+    # 07:30 and 08:00 Taipei. BFI82U is often revised overnight; a one-shot
+    # morning pass rewrites 投信 / 三大法人 on the previous session.
+    - cron: "30 23 * * 0-4"
+    - cron: "0 0 * * 1-5"
   workflow_dispatch:
 permissions:
   contents: write
@@ -25,10 +29,16 @@ jobs:
           fetch-depth: 0
       - name: rebuild close report until today's file is complete
         env:
-          CLOSE_WATCH: "1"
           CLOSE_PUSH: "1"
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 live/close.py
+        run: |
+          HM=$(TZ=Asia/Taipei date +%H%M)
+          # Watch through the evening so a revised BFI82U print can replace the first one.
+          # Morning slots only refresh the previous session and then exit.
+          if [ "$HM" -ge 1400 ] && [ "$HM" -le 2105 ]; then
+            export CLOSE_WATCH=1
+          fi
+          python3 live/close.py
       - name: commit close JSON
         run: |
           git config user.name "github-actions[bot]"

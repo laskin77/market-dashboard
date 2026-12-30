@@ -172,8 +172,9 @@ def maybe_close(out_dir):
     GitHub often delivers the close cron hours late, and on 10/27 it had not
     started by 18:35. This loop is already up for the night session, so it
     rebuilds every 10 minutes from 14:30 to 21:00 and commits the JSON to main.
-    close.py no-ops only after T86/BFI82U are in the file. A 14:40 file that
-    still has inst.ready false is retried on the next pass, not held until 16:30.
+    close.py keeps re-reading BFI82U after T86/BFI82U first land. A 14:40 file
+    that still has inst.ready false is retried on the next pass, and a later
+    pass replaces 投信 / 三大法人 if the exchange revises the first print.
     """
     t = now()
     if t.weekday() > 4:
