@@ -490,12 +490,14 @@ def md_short(iso):
 
 
 def apply_twt48(div, today):
-    """Promote an ETF dividend once TWT48U prints a cash amount.
+    """Promote an ETF once TWT48U lists its ex-date.
 
-    A morning pass often still sees 待公告實際收益分配金額. A later pass the
-    same day must replace that estimate; it must not leave the morning note
-    in place, and it must not downgrade a confirmed amount if a later read
-    is empty.
+    The preview table often prints the ex-date days before 現金股利. On
+    2026-12-31 0056 was already on the table for 2027-01-22 with
+    待公告實際收益分配金額, and waiting for the cash amount left next as
+    未公告，預估 2027年1月. Write the announced ex-date immediately, keep
+    the amount empty until TWT48U prints a number, and do not downgrade a
+    confirmed amount if a later read is empty.
     """
     payload = get("https://www.twse.com.tw/rwd/zh/exRight/TWT48U?response=json")
     if payload.get("stat") != "OK":
@@ -526,11 +528,8 @@ def apply_twt48(div, today):
             continue
         nxt = item.setdefault("next", {})
         hit = found.get(code)
-        if not hit or hit[0] is None:
-            if code not in found:
-                notes.append("%s 不在預告表" % code)
-            else:
-                notes.append("%s 現金股利仍待公告" % code)
+        if not hit:
+            notes.append("%s 不在預告表" % code)
             continue
         amt, ex = hit
         last = item.get("last") or {}
@@ -544,6 +543,34 @@ def apply_twt48(div, today):
             and nxt.get("status") != "ann"
         ):
             notes.append("%s 已除息（除息 %s），發放日留在上次" % (code, md_short(ex)))
+            continue
+        if amt is None:
+            if not ex:
+                notes.append("%s 在預告表但沒有除息日" % code)
+                continue
+            # A later empty cash cell must not wipe an amount already stored
+            # for this same ex-date.
+            if nxt.get("status") == "ann" and nxt.get("amt") is not None and nxt.get("ex") == ex:
+                notes.append("%s 現金股利 %s 元已公告（除息 %s）" % (code, nxt.get("amt"), md_short(ex)))
+                continue
+            label = str(nxt.get("label") or "")
+            same = (
+                nxt.get("status") == "ann"
+                and nxt.get("ex") == ex
+                and nxt.get("amt") is None
+                and "待公告" in label
+                and "預估" not in label
+            )
+            if not same:
+                nxt["status"] = "ann"
+                nxt["ex"] = ex
+                nxt["month"] = ex[:7]
+                nxt.pop("amt", None)
+                nxt.pop("pay", None)
+                nxt["label"] = "除息 %s　金額待公告" % md_short(ex)
+                changed = True
+                print("dividend ex-date announced", code, ex, "amount pending", flush=True)
+            notes.append("%s 除息日 %s 已公告，現金股利仍待公告" % (code, md_short(ex)))
             continue
         label = str(nxt.get("label") or "")
         # status/amt can already match while an older label still says 預估.
@@ -575,7 +602,7 @@ def apply_twt48(div, today):
         notes.append("%s 現金股利 %s 元已公告（除息 %s）" % (code, amt, md_short(nxt.get("ex") or ex)))
     if changed:
         div["updated"] = "%s-%s-%s" % (today[:4], today[4:6], today[6:8])
-        div["src"] = "TWSE TWT48U（%s 收盤後核對）：%s。已公告金額寫入 next，不再標預估。" % (
+        div["src"] = "TWSE TWT48U（%s 核對）：%s。已公告除息日寫入 next；金額未出爐時標待公告，不填估計值。" % (
             "%s-%s-%s" % (today[:4], today[4:6], today[6:8]),
             "；".join(notes),
         )
