@@ -614,8 +614,7 @@ def refresh_inst_totals(report, day):
 
     On 2026-12-30 the 16:14 file stored 投信 +14.92 and 三大法人 -85.44.
     The later BFI82U revision was +19.60 and -80.76. already_done used to
-    skip every later read, so the first print stayed on the page. Top-five
-    lists stay as they were unless T86 is filled again from scratch.
+    skip every later read, so the first print stayed on the page.
     """
     inst = report.get("inst") or {}
     if not inst_complete(inst) or str(inst.get("date") or "") != day:
@@ -647,12 +646,50 @@ def refresh_inst_totals(report, day):
     return changed
 
 
+def refresh_inst_lists(report, day):
+    """Recompute T86 top-five buy amounts after the first print.
+
+    Buy amount is T86 買賣超股數 times the MI_INDEX close. On 2026-12-31 the
+    first file stored 2881 富邦金 at 27.37 億. The later T86 print was
+    21,414,107 shares, which is 27.20 億 at the 127.00 close. Refreshing
+    only BFI82U totals left that stock amount on the old share count.
+    """
+    inst = report.get("inst") or {}
+    if not inst_complete(inst) or str(inst.get("date") or "") != day:
+        return False
+    try:
+        quotes = parse_quotes(mi_index(day))
+        foreign, trust = t86_top(day, quotes)
+    except Exception as e:
+        print("inst list refresh failed:", e, file=sys.stderr)
+        return False
+    if not foreign or not trust:
+        print("inst list refresh empty", file=sys.stderr)
+        return False
+    changed = False
+    if inst.get("foreign") != foreign:
+        print("inst foreign top", [r.get("code") for r in inst.get("foreign") or []],
+              "->", [r.get("code") for r in foreign], flush=True)
+        inst["foreign"] = foreign
+        changed = True
+    if inst.get("trust") != trust:
+        old = {r.get("code"): r.get("amt_yi") for r in inst.get("trust") or []}
+        new = {r.get("code"): r.get("amt_yi") for r in trust}
+        print("inst trust top", old, "->", new, flush=True)
+        inst["trust"] = trust
+        changed = True
+    if changed:
+        report["inst"] = inst
+    return changed
+
+
 def refresh_confirmed(report, day):
     """Update fields that the exchange revises after the first close file.
 
     Turnover is the MI_INDEX 總計(1~15). Dividends come from TWT48U.
     法人合計 comes from BFI82U, which is often revised after the first print.
-    盤勢指數, 強勢, 族群, and the T86 top-five lists stay unchanged.
+    T86 top-five buy amounts are recomputed from the latest share counts.
+    盤勢指數, 強勢, and 族群 stay unchanged.
     """
     changed = False
     div_path = os.path.join(ROOT, "data", "etf_div.json")
@@ -684,6 +721,8 @@ def refresh_confirmed(report, day):
         )
         changed = True
     if refresh_inst_totals(report, day):
+        changed = True
+    if refresh_inst_lists(report, day):
         changed = True
     if changed:
         report["updated"] = taipei_today().isoformat(timespec="seconds")
